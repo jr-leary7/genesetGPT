@@ -153,9 +153,24 @@ def build_prompt_df(gene_list: list,
     .. _your API key: https://www.omim.org/api
     .. _your optional API key: https://support.nlm.nih.gov/kbArticle/?pn=KA-05317
     """
+    entrez_symbol_counts = gene_id_table.groupby(by='entrez_id')['hgnc_symbol'].nunique()
     mask = gene_id_table['hgnc_symbol'].isin(values=gene_list)
     gene_id_table = gene_id_table[mask].copy()
     gene_id_table.dropna(inplace=True)
+    # keep one row per gene, preferring the primary assembly (not alt haplotypes / patches) & Entrez IDs unique to the gene
+    if 'chromosome' in gene_id_table.columns:
+        gene_id_table['off_primary'] = ~gene_id_table['chromosome'].astype(str).str.fullmatch(pat=r'\d+|X|Y|MT')
+    else:
+        gene_id_table['off_primary'] = False
+    gene_id_table['shared_entrez'] = gene_id_table['entrez_id'].map(entrez_symbol_counts) > 1
+    gene_id_table['row_order'] = range(len(gene_id_table))
+    gene_id_table = (
+        gene_id_table
+        .sort_values(by=['off_primary', 'shared_entrez'], kind='stable')
+        .drop_duplicates(subset='hgnc_symbol', keep='first')
+        .sort_values(by='row_order')
+        .drop(columns=['off_primary', 'shared_entrez', 'row_order'])
+    )
     def fetch_prompt(row):
         return build_user_prompt(
             ensembl_id=row.ensembl_id, 
